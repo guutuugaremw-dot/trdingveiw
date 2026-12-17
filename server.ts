@@ -3,8 +3,8 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { closeMongo, connectMongo } from './mongo';
-import { createApiApp } from './server-app';
+import { closeMongo, connectMongo } from './mongo.js';
+import { createApiApp } from './server-app.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

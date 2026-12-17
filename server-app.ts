@@ -1,5 +1,5 @@
 import express, { Express } from 'express';
-import { connectMongo, getMongoStatus } from './mongo';
+import { connectMongo, getMongoStatus } from './mongo.js';
 
 type Timeframe = '1m' | '5m' | '15m' | '1H' | '4H' | '1D' | '1W';
 
@@ -132,6 +132,24 @@ async function fetchWithTimeout(url: string, timeoutMs = 6000): Promise<Response
   }
 }
 
+const BINANCE_BASE_URLS = [
+  'https://data-api.binance.vision',
+  'https://api.binance.com',
+];
+
+async function fetchBinanceJson<T>(pathAndQuery: string): Promise<T | null> {
+  for (const baseUrl of BINANCE_BASE_URLS) {
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}${pathAndQuery}`);
+      if (!res.ok) continue;
+      return (await res.json()) as T;
+    } catch {
+      // try next Binance endpoint
+    }
+  }
+  return null;
+}
+
 async function fetchBinanceCandles(
   pair: string,
   timeframe: Timeframe,
@@ -140,10 +158,9 @@ async function fetchBinanceCandles(
 ): Promise<{ candles: Candle[]; prevClose?: number } | null> {
   try {
     const interval = BINANCE_INTERVALS[timeframe];
-    const url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
-    const res = await fetchWithTimeout(url);
-    if (!res.ok) return null;
-    const rows = (await res.json()) as unknown[][];
+    const rows = await fetchBinanceJson<unknown[][]>(
+      `/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${encodeURIComponent(interval)}&limit=${limit}`
+    );
     if (!Array.isArray(rows) || rows.length === 0) return null;
 
     const candles: Candle[] = [];
@@ -470,10 +487,9 @@ async function fetchBinanceBatchQuotes(
   if (pairs.length === 0) return out;
 
   try {
-    const url = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`;
-    const res = await fetchWithTimeout(url);
-    if (!res.ok) return out;
-    const rows = (await res.json()) as BinanceTicker24hr[];
+    const rows = await fetchBinanceJson<BinanceTicker24hr[]>(
+      `/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`
+    );
     if (!Array.isArray(rows)) return out;
 
     for (const row of rows) {
@@ -590,9 +606,6 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, QuoteSna
   const krakenOnlySymbols = validSymbols.filter(
     (s) => !SYMBOL_FEEDS[s].binance && Boolean(SYMBOL_FEEDS[s].kraken)
   );
-  const yahooOnlySymbols = validSymbols.filter(
-    (s) => !SYMBOL_FEEDS[s].binance && !SYMBOL_FEEDS[s].kraken
-  );
 
   const [binanceQuotes, krakenQuotes] = await Promise.all([
     fetchBinanceBatchQuotes(binanceSymbols),
@@ -601,10 +614,15 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, QuoteSna
 
   const out: Record<string, QuoteSnapshot> = { ...binanceQuotes, ...krakenQuotes };
 
-  const missingForYahoo = [
-    ...yahooOnlySymbols,
-    ...krakenOnlySymbols.filter((s) => !out[s]),
-  ];
+  const missingKrakenFallback = validSymbols.filter(
+    (s) => !out[s] && Boolean(SYMBOL_FEEDS[s].kraken) && !krakenOnlySymbols.includes(s)
+  );
+  if (missingKrakenFallback.length > 0) {
+    const extraKraken = await fetchKrakenBatchQuotes(missingKrakenFallback);
+    Object.assign(out, extraKraken);
+  }
+
+  const missingForYahoo = validSymbols.filter((s) => !out[s]);
 
   await Promise.all(
     missingForYahoo.map(async (sym) => {
