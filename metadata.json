@@ -1,0 +1,6 @@
+{
+  "name": "ChartVista",
+  "description": "Interactive financial charting terminal with live candlestick charts, technical indicators, drawing tools, market screener, price alerts, and paper trading.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
